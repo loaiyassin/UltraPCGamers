@@ -51,27 +51,19 @@ namespace GamingPCDoctor.UI
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
             Rectangle bounds = ClientRectangle;
-            using (SolidBrush bg = new SolidBrush(Theme.BgCard))
-            {
-                g.FillRectangle(bg, bounds);
-            }
-            using (Pen borderPen = new Pen(Theme.BorderColor, 1))
-            {
-                g.DrawRectangle(borderPen, 0, 0, bounds.Width - 1, bounds.Height - 1);
-            }
+            using (SolidBrush bg = new SolidBrush(Theme.BgCard)) g.FillRectangle(bg, bounds);
+            using (Pen borderPen = new Pen(Theme.BorderColor, 1)) g.DrawRectangle(borderPen, 0, 0, bounds.Width - 1, bounds.Height - 1);
 
-            int padLeft = 44;
+            int padLeft = 48;
             int padRight = 18;
-            int padTop = 34;
-            int padBottom = 22;
+            int padTop = 36;
+            int padBottom = 20;
             int plotW = bounds.Width - padLeft - padRight;
             int plotH = bounds.Height - padTop - padBottom;
-            if (plotW < 60 || plotH < 50) return;
+            if (plotW < 60 || plotH < 45) return;
 
-            // Legend header
-            DrawLegend(g, bounds.Width);
+            DrawLegend(g);
 
-            // Grid lines (20, 40, 60, 80, 100 C)
             using (Pen gridPen = new Pen(Color.FromArgb(40, 148, 163, 184), 1))
             using (SolidBrush lblBrush = new SolidBrush(Theme.TextMuted))
             {
@@ -83,41 +75,33 @@ namespace GamingPCDoctor.UI
                 }
             }
 
-            // 85C Danger Threshold dashed line
             float dangerY = padTop + plotH - (float)((85.0 / 105.0) * plotH);
-            using (Pen dangerPen = new Pen(Color.FromArgb(140, 239, 68, 68), 1.2f))
+            using (Pen dangerPen = new Pen(Color.FromArgb(145, 239, 68, 68), 1.2f))
             {
                 dangerPen.DashStyle = DashStyle.Dash;
                 g.DrawLine(dangerPen, padLeft, dangerY, padLeft + plotW, dangerY);
             }
 
-            // Series lines
-            DrawSeries(g, _gpu, Theme.AccentCyan, padLeft, padTop, plotW, plotH);
             DrawSeries(g, _cpu, Theme.AccentOrange, padLeft, padTop, plotW, plotH);
+            DrawSeries(g, _gpu, Theme.AccentCyan, padLeft, padTop, plotW, plotH);
             DrawSeries(g, _mobo, Theme.AccentPurple, padLeft, padTop, plotW, plotH);
             DrawSeries(g, _ram, Theme.StatusOk, padLeft, padTop, plotW, plotH);
         }
 
-        private void DrawLegend(Graphics g, int width)
+        private void DrawLegend(Graphics g)
         {
             int x = 14;
             int y = 9;
-            x = DrawLegendItem(g, x, y, Theme.AccentCyan, "GPU كرت الشاشة");
-            x = DrawLegendItem(g, x + 16, y, Theme.AccentOrange, "CPU المعالج");
-            x = DrawLegendItem(g, x + 16, y, Theme.AccentPurple, "Motherboard اللوحة");
-            DrawLegendItem(g, x + 16, y, Theme.StatusOk, "RAM الرام");
+            x = DrawLegendItem(g, x, y, Theme.AccentOrange, L.T("المعالج CPU", "CPU"));
+            x = DrawLegendItem(g, x + 16, y, Theme.AccentCyan, L.T("كرت الشاشة GPU", "GPU"));
+            x = DrawLegendItem(g, x + 16, y, Theme.AccentPurple, L.T("اللوحة الأم Board", "Motherboard"));
+            DrawLegendItem(g, x + 16, y, Theme.StatusOk, L.T("الرام RAM", "RAM"));
         }
 
         private int DrawLegendItem(Graphics g, int x, int y, Color c, string label)
         {
-            using (SolidBrush b = new SolidBrush(c))
-            {
-                g.FillEllipse(b, x, y + 4, 9, 9);
-            }
-            using (SolidBrush tb = new SolidBrush(Theme.TextPrimary))
-            {
-                g.DrawString(label, Theme.FontSmall, tb, x + 13, y + 1);
-            }
+            using (SolidBrush b = new SolidBrush(c)) g.FillEllipse(b, x, y + 4, 9, 9);
+            using (SolidBrush tb = new SolidBrush(Theme.TextPrimary)) g.DrawString(label, Theme.FontSmall, tb, x + 13, y + 1);
             SizeF sz = g.MeasureString(label, Theme.FontSmall);
             return x + 13 + (int)sz.Width;
         }
@@ -141,12 +125,8 @@ namespace GamingPCDoctor.UI
                 p.LineJoin = LineJoin.Round;
                 g.DrawLines(p, pts.ToArray());
             }
-
             PointF last = pts[pts.Count - 1];
-            using (SolidBrush b = new SolidBrush(color))
-            {
-                g.FillEllipse(b, last.X - 3.5f, last.Y - 3.5f, 7f, 7f);
-            }
+            using (SolidBrush b = new SolidBrush(color)) g.FillEllipse(b, last.X - 3.5f, last.Y - 3.5f, 7f, 7f);
         }
     }
 }

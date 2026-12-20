@@ -66,6 +66,7 @@ namespace GamingPCDoctor.UI
         public static Button CreateActionButton(string text, Color backColor, int width, int height)
         {
             Button btn = new Button();
+            btn.UseMnemonic = false;
             btn.Text = text;
             btn.BackColor = backColor;
             bool isBright = (backColor.R * 0.299 + backColor.G * 0.587 + backColor.B * 0.114) > 165;

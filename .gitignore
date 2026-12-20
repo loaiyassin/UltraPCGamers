@@ -22,3 +22,5 @@ UltraPCGamers_Portable/Drivers/*
 !UltraPCGamers_Portable/Drivers/.gitkeep
 *.part
 *.log
+*.old
+# Keep bundled Libs small or trackable (already in assets/libs/ and copied by build.ps1)

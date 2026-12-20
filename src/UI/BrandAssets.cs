@@ -8,10 +8,12 @@ namespace GamingPCDoctor.UI
     public static class BrandAssets
     {
         public const string BrandName = "ULTRA PC GAMERS";
-        public const string BrandTaglineArabic = "منظومة الفحص والإنقاذ لأجهزة الألعاب";
-        public const string BrandWebsite = "www.ultrapcgamers.com";
+        public const string BrandTaglineArabic = "منظومة الفحص واختبار الأداء والإنقاذ لأجهزة الألعاب";
+        public const string BrandTaglineEnglish = "Gaming PC Diagnostics, Benchmark & Boot Rescue Suite";
+        public const string BrandWebsiteUrl = "https://ultrapcgamers.com/";
+        public const string BrandWebsite = "ultrapcgamers.com";
         public const string BrandPhone = "+971 56 510 4010";
-        public const string AppVersion = "v2.0 Portable & Boot Edition";
+        public const string AppVersion = "v2.5 Portable & Boot Edition";
 
         private static Image _cachedLogo;
         private static Icon _cachedIcon;

@@ -10,13 +10,14 @@ using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using Microsoft.Win32;
 using GamingPCDoctor.Models;
+using GamingPCDoctor.UI;
 
 namespace GamingPCDoctor.Services
 {
     public class TemperatureMonitorService : IDisposable
     {
-        // --- Win32 Memory API ---
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
         private class MEMORYSTATUSEX
         {
@@ -39,7 +40,6 @@ namespace GamingPCDoctor.Services
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
 
-        // --- AMD ADL Native Fallback (for AMD GPUs when LibreHardwareMonitorLib is not installed) ---
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate IntPtr ADL_Main_Memory_Alloc(int size);
 
@@ -47,7 +47,7 @@ namespace GamingPCDoctor.Services
         private struct ADLTemperature
         {
             public int Size;
-            public int Temperature; // millidegrees Celsius
+            public int Temperature;
         }
 
         [DllImport("atiadlxx.dll", CallingConvention = CallingConvention.Cdecl)]
@@ -59,12 +59,9 @@ namespace GamingPCDoctor.Services
         [DllImport("atiadlxx.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int ADL_Overdrive5_Temperature_Get(int adapterIndex, int thermalControllerIndex, ref ADLTemperature temperature);
 
-        private static IntPtr AdlAlloc(int size)
-        {
-            return Marshal.AllocCoTaskMem(size);
-        }
+        private static IntPtr AdlAlloc(int size) { return Marshal.AllocCoTaskMem(size); }
 
-        // --- Dynamic LibreHardwareMonitorLib (Optional Tier-1 Ring0 SuperIO/SMBus Engine) ---
+        private static bool _resolverHooked;
         private object _lhmComputer;
         private Type _lhmComputerType;
         private bool _lhmLoaded;
@@ -76,18 +73,56 @@ namespace GamingPCDoctor.Services
         private string _cachedGpuName = "";
         private string _cachedRamSummary = "";
 
-        public bool IsAdvancedSensorEngineActive
+        public bool IsAdvancedSensorEngineActive { get { return _lhmLoaded; } }
+
+        public bool IsPawnIoInstalled
         {
-            get { return _lhmLoaded; }
+            get
+            {
+                try
+                {
+                    using (RegistryKey rk = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\PawnIO"))
+                    {
+                        if (rk != null) return true;
+                    }
+                }
+                catch { }
+                return File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PawnIO", "PawnIO.sys"));
+            }
+        }
+
+        private static string AppDir
+        {
+            get
+            {
+                try
+                {
+                    string loc = Assembly.GetExecutingAssembly().Location;
+                    if (!string.IsNullOrEmpty(loc)) return Path.GetDirectoryName(loc);
+                }
+                catch { }
+                return AppDomain.CurrentDomain.BaseDirectory;
+            }
+        }
+
+        public string LibsFolder
+        {
+            get { return Path.Combine(AppDir, "Libs"); }
         }
 
         public string LhmDllPath
         {
-            get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "LibreHardwareMonitorLib.dll"); }
+            get
+            {
+                string inLibs = Path.Combine(LibsFolder, "LibreHardwareMonitorLib.dll");
+                if (File.Exists(inLibs)) return inLibs;
+                return Path.Combine(AppDir, "LibreHardwareMonitorLib.dll");
+            }
         }
 
         public TemperatureMonitorService()
         {
+            HookLibsResolver();
             try
             {
                 _cpuCounter = new PerformanceCounter("Processor", "% Processor Time", "_Total");
@@ -99,6 +134,25 @@ namespace GamingPCDoctor.Services
             TryLoadLibreHardwareMonitor();
         }
 
+        private void HookLibsResolver()
+        {
+            if (_resolverHooked) return;
+            _resolverHooked = true;
+            AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs args)
+            {
+                try
+                {
+                    string shortName = new AssemblyName(args.Name).Name + ".dll";
+                    string candidate = Path.Combine(LibsFolder, shortName);
+                    if (File.Exists(candidate)) return Assembly.LoadFrom(candidate);
+                    string rootCand = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, shortName);
+                    if (File.Exists(rootCand)) return Assembly.LoadFrom(rootCand);
+                }
+                catch { }
+                return null;
+            };
+        }
+
         public void SetCachedHardwareNames(SystemSpecs specs, List<DriverItem> drivers)
         {
             if (specs != null)
@@ -108,7 +162,7 @@ namespace GamingPCDoctor.Services
                 if (specs.RamModules != null && specs.RamModules.Count > 0)
                 {
                     RamModuleInfo r0 = specs.RamModules[0];
-                    _cachedRamSummary = string.Format("{0} GB {1} ({2}x, {3} MHz)",
+                    _cachedRamSummary = string.Format("{0} GB {1} ({2}x @ {3} MHz)",
                         specs.TotalRamGB, r0.MemoryType, specs.RamModules.Count, r0.ConfiguredSpeedMHz);
                 }
                 else
@@ -151,7 +205,7 @@ namespace GamingPCDoctor.Services
 
         public bool TryLoadLibreHardwareMonitor()
         {
-            if (_lhmLoaded) return true;
+            CloseLhm();
             try
             {
                 string dllPath = LhmDllPath;
@@ -184,84 +238,120 @@ namespace GamingPCDoctor.Services
             }
         }
 
+        private void CloseLhm()
+        {
+            try
+            {
+                if (_lhmLoaded && _lhmComputer != null && _lhmComputerType != null)
+                {
+                    MethodInfo closeMethod = _lhmComputerType.GetMethod("Close");
+                    if (closeMethod != null) closeMethod.Invoke(_lhmComputer, null);
+                }
+            }
+            catch { }
+            _lhmComputer = null;
+            _lhmLoaded = false;
+        }
+
         /// <summary>
-        /// Downloads the official LibreHardwareMonitor release from GitHub and extracts LibreHardwareMonitorLib.dll
-        /// next to GamingPCDoctor.exe to unlock full Motherboard SuperIO (VRM/Chipset/Fans) & DDR4/DDR5 RAM DIMM sensors.
+        /// Downloads and installs the official Microsoft-signed PawnIO kernel driver required by LibreHardwareMonitorLib
+        /// to read real AMD Ryzen / Intel CPU temperatures, Motherboard SuperIO VRM/Chipset/Fans, and DDR4/DDR5 RAM sensors.
+        /// Also downloads LibreHardwareMonitorLib (.NET 4.7.2) into Libs\ if missing.
         /// </summary>
-        public bool DownloadAndEnableAdvancedSensors(Action<string> log)
+        public bool InstallSignedSensorDriverAndEnable(Action<string> log)
         {
             try
             {
                 ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
-                if (log != null) log("جاري الاتصال بـ GitHub الرسمي لتحميل مكتبة LibreHardwareMonitorLib...");
 
-                string releaseJson = "";
-                using (WebClient wc = new WebClient())
+                // 1. Ensure LibreHardwareMonitorLib.dll (.NET 4.7.2) is present
+                if (!File.Exists(LhmDllPath))
                 {
-                    wc.Headers.Add("User-Agent", "GamingPCDoctor/1.0");
-                    releaseJson = wc.DownloadString("https://api.github.com/repos/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest");
-                }
-
-                // Extract .zip download URL (prefer net472 or standard zip)
-                MatchCollection matches = Regex.Matches(releaseJson, "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.zip)\"", RegexOptions.IgnoreCase);
-                string zipUrl = null;
-                foreach (Match m in matches)
-                {
-                    string u = m.Groups[1].Value;
-                    if (u.IndexOf("net472", StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (log != null) log(L.T("جاري تحميل مكتبة المستشعرات LibreHardwareMonitorLib (.NET 4.7.2)...", "Downloading LibreHardwareMonitorLib (.NET 4.7.2)..."));
+                    string releaseJson = "";
+                    using (WebClient wc = new WebClient())
                     {
-                        zipUrl = u;
-                        break;
+                        wc.Headers.Add("User-Agent", "UltraPCGamers/2.5");
+                        releaseJson = wc.DownloadString("https://api.github.com/repos/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest");
                     }
-                    if (zipUrl == null) zipUrl = u;
-                }
 
-                if (string.IsNullOrEmpty(zipUrl))
-                {
-                    if (log != null) log("تعذر العثور على رابط التحميل في إصدارات GitHub.");
-                    return false;
-                }
-
-                string tempZip = Path.Combine(Path.GetTempPath(), "LibreHardwareMonitor_latest.zip");
-                if (log != null) log("جاري تحميل: " + zipUrl);
-                using (WebClient wc = new WebClient())
-                {
-                    wc.Headers.Add("User-Agent", "GamingPCDoctor/1.0");
-                    wc.DownloadFile(zipUrl, tempZip);
-                }
-
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                bool extractedDll = false;
-                using (ZipArchive archive = ZipFile.OpenRead(tempZip))
-                {
-                    foreach (ZipArchiveEntry entry in archive.Entries)
+                    MatchCollection matches = Regex.Matches(releaseJson, "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.zip)\"", RegexOptions.IgnoreCase);
+                    string zipUrl = null;
+                    foreach (Match m in matches)
                     {
-                        string fn = entry.Name;
-                        if (string.Equals(fn, "LibreHardwareMonitorLib.dll", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(fn, "HidSharp.dll", StringComparison.OrdinalIgnoreCase))
+                        string u = m.Groups[1].Value;
+                        if (u.EndsWith("/LibreHardwareMonitor.zip", StringComparison.OrdinalIgnoreCase))
                         {
-                            string dest = Path.Combine(baseDir, fn);
-                            entry.ExtractToFile(dest, true);
-                            if (fn.IndexOf("LibreHardwareMonitorLib", StringComparison.OrdinalIgnoreCase) >= 0)
-                                extractedDll = true;
+                            zipUrl = u;
+                            break;
                         }
+                        if (zipUrl == null && u.IndexOf("NET.10", StringComparison.OrdinalIgnoreCase) < 0) zipUrl = u;
+                    }
+
+                    if (!string.IsNullOrEmpty(zipUrl))
+                    {
+                        string tmpZip = Path.Combine(Path.GetTempPath(), "LHM_net472.zip");
+                        using (WebClient wc = new WebClient())
+                        {
+                            wc.Headers.Add("User-Agent", "UltraPCGamers/2.5");
+                            wc.DownloadFile(zipUrl, tmpZip);
+                        }
+                        Directory.CreateDirectory(LibsFolder);
+                        using (ZipArchive archive = ZipFile.OpenRead(tmpZip))
+                        {
+                            foreach (ZipArchiveEntry entry in archive.Entries)
+                            {
+                                if (entry.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
+                                    !entry.Name.StartsWith("OxyPlot", StringComparison.OrdinalIgnoreCase) &&
+                                    !entry.Name.StartsWith("Aga.", StringComparison.OrdinalIgnoreCase) &&
+                                    !entry.Name.StartsWith("Microsoft.Win32.TaskScheduler", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    entry.ExtractToFile(Path.Combine(LibsFolder, entry.Name), true);
+                                }
+                            }
+                        }
+                        try { File.Delete(tmpZip); } catch { }
                     }
                 }
 
-                try { File.Delete(tempZip); } catch { }
-
-                if (extractedDll)
+                // 2. Install Microsoft-signed PawnIO driver if not installed (unlocks real CPU Tctl/Tdie + Motherboard SuperIO + RAM SPD!)
+                if (!IsPawnIoInstalled)
                 {
-                    if (log != null) log("تم تثبيت LibreHardwareMonitorLib.dll بنجاح! جاري تفعيل مستشعرات اللوحة الأم والرام...");
-                    return TryLoadLibreHardwareMonitor();
+                    if (log != null) log(L.T("جاري تحميل تعريف مستشعرات المعالج واللوحة الرسمي المعتمد (PawnIO)...", "Downloading official signed CPU/Board sensor driver (PawnIO)..."));
+                    string pawnJson = "";
+                    using (WebClient wc = new WebClient())
+                    {
+                        wc.Headers.Add("User-Agent", "UltraPCGamers/2.5");
+                        pawnJson = wc.DownloadString("https://api.github.com/repos/namazso/PawnIO.Setup/releases/latest");
+                    }
+
+                    Match mExe = Regex.Match(pawnJson, "\"browser_download_url\"\\s*:\\s*\"([^\"]+PawnIO_setup\\.exe)\"", RegexOptions.IgnoreCase);
+                    if (mExe.Success)
+                    {
+                        string exeUrl = mExe.Groups[1].Value;
+                        string localInstaller = Path.Combine(Path.GetTempPath(), "PawnIO_setup.exe");
+                        using (WebClient wc = new WebClient())
+                        {
+                            wc.Headers.Add("User-Agent", "UltraPCGamers/2.5");
+                            wc.DownloadFile(exeUrl, localInstaller);
+                        }
+
+                        if (log != null) log(L.T("جاري تثبيت PawnIO بصمت...", "Installing PawnIO silently..."));
+                        int code = PackageInstallerService.RunProcess(localInstaller, "-install -silent", log, 60000);
+                        if (log != null) log("PawnIO installer exit code: " + code);
+                        try { File.Delete(localInstaller); } catch { }
+                    }
                 }
 
-                if (log != null) log("لم يتم العثور على LibreHardwareMonitorLib.dll داخل الأرشيف.");
-                return false;
+                bool ok = TryLoadLibreHardwareMonitor();
+                if (log != null) log(ok
+                    ? L.T("تم تفعيل مستشعرات المعالج واللوحة والرام بنجاح!", "CPU, Motherboard, and RAM hardware sensors activated!")
+                    : L.T("تعذر تفعيل محرك المستشعرات.", "Failed to initialize hardware sensor engine."));
+                return ok;
             }
             catch (Exception ex)
             {
-                if (log != null) log("فشل تحميل محرك المستشعرات المتقدم: " + ex.Message);
+                if (log != null) log("Error: " + ex.Message);
                 return false;
             }
         }
@@ -274,43 +364,44 @@ namespace GamingPCDoctor.Services
             snap.MotherboardName = _cachedBoardName;
             snap.GpuName = _cachedGpuName;
             snap.RamSummary = _cachedRamSummary;
-            snap.UsingAdvancedSensors = _lhmLoaded;
+            snap.UsingAdvancedSensors = _lhmLoaded && IsPawnIoInstalled;
 
-            // Always read accurate RAM Used/Total & CPU Load via OS APIs
             ReadOsMemoryAndCpu(snap);
 
-            // Tier 1: Full Ring-0 Sensors via LibreHardwareMonitorLib (if loaded)
             if (_lhmLoaded && _lhmComputer != null)
             {
-                snap.SensorEngineNote = "محرك المستشعرات المتقدم نشط (LibreHardwareMonitorLib — قراءة مباشرة للوحة الأم والرام والمعالج وكرت الشاشة)";
                 ReadFromLibreHardwareMonitor(snap);
             }
             else
             {
-                snap.SensorEngineNote = "الوضع القياسي (Native Windows/NVIDIA/AMD) — للحصول على حرارة اللوحة الأم (VRM/Chipset) وحساسات شرائح الرام DDR4/DDR5 اضغط زر 'تفعيل المستشعرات المتقدمة'.";
-                // Also try WMI if OpenHardwareMonitor / LibreHardwareMonitor app is already running on the PC
                 ReadExternalMonitorWmi(snap);
             }
 
-            // Tier 2 Native Fallbacks (fills any missing GPU / Motherboard / Storage readings)
-            if (!snap.GpuTempC.HasValue && _hasNvidiaSmi)
+            if (!snap.GpuTempC.HasValue && _hasNvidiaSmi) ReadNvidiaSmi(snap);
+            if (!snap.GpuTempC.HasValue) ReadAmdAdl(snap);
+            if (!snap.MotherboardTempC.HasValue) ReadAcpiThermalZones(snap);
+            if (!snap.MaxStorageTempC.HasValue) ReadStorageTempsWmi(snap);
+
+            if (snap.CpuTempC.HasValue)
             {
-                ReadNvidiaSmi(snap);
+                snap.UsingAdvancedSensors = true;
+                snap.SensorEngineNote = L.T(
+                    "محرك المستشعرات المتقدم نشط — قراءة حقيقية لحرارة المعالج وكرت الشاشة واللوحة الأم والرام والأقراص.",
+                    "Advanced Hardware Sensor Engine Active — Real-time CPU, GPU, Motherboard, RAM & NVMe telemetry.");
             }
-            if (!snap.GpuTempC.HasValue)
+            else if (!IsPawnIoInstalled)
             {
-                ReadAmdAdl(snap);
+                snap.SensorEngineNote = L.T(
+                    "لإظهار حرارة المعالج (CPU) واللوحة الأم (VRM/Chipset) وحساسات الرام اضغط زر 'تفعيل مستشعرات المعالج واللوحة (PawnIO)' بالأعلى (تثبيت مرة واحدة، معتمد من مايكروسوفت).",
+                    "To display real CPU, Motherboard VRM/Chipset & RAM DIMM temps, click 'Enable CPU/Board Sensors (Signed PawnIO)' above (one-time signed driver).");
             }
-            if (!snap.MotherboardTempC.HasValue)
+            else
             {
-                ReadAcpiThermalZones(snap);
-            }
-            if (!snap.MaxStorageTempC.HasValue)
-            {
-                ReadStorageTempsWmi(snap);
+                snap.SensorEngineNote = L.T(
+                    "تأكد من تشغيل البرنامج كمسؤول (Run as Administrator) لقراءة حساسات المعالج واللوحة الأم.",
+                    "Make sure the app is running as Administrator to read CPU & Motherboard sensors.");
             }
 
-            // Generate Thermal Health Alerts
             EvaluateThermalAlerts(snap);
             return snap;
         }
@@ -332,10 +423,7 @@ namespace GamingPCDoctor.Services
 
             try
             {
-                if (_cpuCounter != null)
-                {
-                    snap.CpuLoadPercent = Math.Round(_cpuCounter.NextValue(), 1);
-                }
+                if (_cpuCounter != null) snap.CpuLoadPercent = Math.Round(_cpuCounter.NextValue(), 1);
             }
             catch { }
         }
@@ -347,11 +435,7 @@ namespace GamingPCDoctor.Services
                 PropertyInfo hwProp = _lhmComputerType.GetProperty("Hardware");
                 IEnumerable hardwareList = hwProp.GetValue(_lhmComputer, null) as IEnumerable;
                 if (hardwareList == null) return;
-
-                foreach (object hw in hardwareList)
-                {
-                    UpdateAndCollectLhmHardware(hw, snap, null);
-                }
+                foreach (object hw in hardwareList) UpdateAndCollectLhmHardware(hw, snap, null);
             }
             catch { }
         }
@@ -381,6 +465,9 @@ namespace GamingPCDoctor.Services
                         string sName = Convert.ToString(GetProp(sensor, "Name"));
                         string sType = Convert.ToString(GetProp(sensor, "SensorType"));
 
+                        // Ignore 0°C uninitialized/non-privileged temperature readings
+                        if (sType == "Temperature" && (val <= 1.5 || val > 130)) continue;
+
                         string comp = MapLhmComponent(effectiveType, sName);
                         string unit = MapSensorUnit(sType);
                         if (string.IsNullOrEmpty(unit)) continue;
@@ -392,21 +479,18 @@ namespace GamingPCDoctor.Services
                         r.SensorType = sType;
                         r.Value = Math.Round(val, 1);
                         r.Unit = unit;
-                        r.Source = "LibreHardwareMonitorLib";
+                        r.Source = "LibreHardwareMonitor";
                         r.Status = ClassifySensorStatus(comp, sType, val);
                         snap.AllReadings.Add(r);
 
-                        // Map primary dashboard values
                         string snLower = (sName ?? "").ToLowerInvariant();
                         if (comp == "GPU")
                         {
                             if (!string.IsNullOrEmpty(hwName)) snap.GpuName = hwName;
                             if (sType == "Temperature")
                             {
-                                if (snLower.Contains("hot spot") || snLower.Contains("hotspot"))
-                                    snap.GpuHotspotC = Math.Round(val, 1);
-                                else if (!snap.GpuTempC.HasValue || snLower.Contains("core"))
-                                    snap.GpuTempC = Math.Round(val, 1);
+                                if (snLower.Contains("hot spot") || snLower.Contains("hotspot")) snap.GpuHotspotC = Math.Round(val, 1);
+                                else if (!snap.GpuTempC.HasValue || snLower.Contains("core")) snap.GpuTempC = Math.Round(val, 1);
                             }
                             else if (sType == "Load" && snLower.Contains("core")) snap.GpuLoadPercent = Math.Round(val, 1);
                             else if (sType == "Control" || (sType == "Load" && snLower.Contains("fan"))) snap.GpuFanPercent = Math.Round(val, 0);
@@ -429,46 +513,34 @@ namespace GamingPCDoctor.Services
                         {
                             if (!string.IsNullOrEmpty(hwName) && effectiveType == "Motherboard" && string.IsNullOrEmpty(snap.MotherboardName))
                                 snap.MotherboardName = hwName;
-                            if (sType == "Temperature" && val > 5 && val < 130)
+                            if (sType == "Temperature")
                             {
-                                if (snLower.Contains("vrm") || snLower.Contains("mos"))
-                                    snap.VrmTempC = Math.Round(val, 1);
-                                else if (snLower.Contains("chipset") || snLower.Contains("pch"))
-                                    snap.ChipsetTempC = Math.Round(val, 1);
-                                else if (!snap.MotherboardTempC.HasValue || snLower.Contains("motherboard") || snLower.Contains("system") || snLower.Contains("mainboard"))
+                                if (snLower.Contains("vrm") || snLower.Contains("mos")) snap.VrmTempC = Math.Round(val, 1);
+                                else if (snLower.Contains("chipset") || snLower.Contains("pch")) snap.ChipsetTempC = Math.Round(val, 1);
+                                else if (!snap.MotherboardTempC.HasValue || snLower.Contains("motherboard") || snLower.Contains("system") || snLower.Contains("mainboard") || snLower.Contains("temperature #1"))
                                     snap.MotherboardTempC = Math.Round(val, 1);
                             }
                         }
                         else if (comp == "RAM")
                         {
-                            if (sType == "Temperature" && val > 5 && val < 110)
-                            {
-                                if (!snap.RamTempC.HasValue || val > snap.RamTempC.Value)
-                                    snap.RamTempC = Math.Round(val, 1);
-                            }
+                            if (sType == "Temperature" && (!snap.RamTempC.HasValue || val > snap.RamTempC.Value))
+                                snap.RamTempC = Math.Round(val, 1);
                         }
                         else if (comp == "Storage")
                         {
-                            if (sType == "Temperature" && val > 5 && val < 110)
+                            if (sType == "Temperature" && (!snap.MaxStorageTempC.HasValue || val > snap.MaxStorageTempC.Value))
                             {
-                                if (!snap.MaxStorageTempC.HasValue || val > snap.MaxStorageTempC.Value)
-                                {
-                                    snap.MaxStorageTempC = Math.Round(val, 1);
-                                    snap.HottestDriveName = hwName;
-                                }
+                                snap.MaxStorageTempC = Math.Round(val, 1);
+                                snap.HottestDriveName = hwName;
                             }
                         }
                     }
                 }
 
-                // Recurse SubHardware (SuperIO chips live inside Motherboard SubHardware!)
                 IEnumerable subHw = GetProp(hw, "SubHardware") as IEnumerable;
                 if (subHw != null)
                 {
-                    foreach (object sub in subHw)
-                    {
-                        UpdateAndCollectLhmHardware(sub, snap, effectiveType);
-                    }
+                    foreach (object sub in subHw) UpdateAndCollectLhmHardware(sub, snap, effectiveType);
                 }
             }
             catch { }
@@ -503,31 +575,31 @@ namespace GamingPCDoctor.Services
                         double temp, fan, load, memUsed, memTotal, power;
                         if (TryParseDouble(parts[1], out temp))
                         {
-                            snap.GpuTempC = temp;
-                            snap.AllReadings.Add(MakeReading("GPU", name, "GPU Core Temperature", "Temperature", temp, "°C", "NVIDIA NVML"));
+                            snap.GpuTempC = Math.Round(temp, 1);
+                            snap.AllReadings.Add(MakeReading("GPU", name, "GPU Core Temperature", "Temperature", Math.Round(temp, 1), "°C", "NVIDIA NVML"));
                         }
                         if (TryParseDouble(parts[2], out fan))
                         {
-                            snap.GpuFanPercent = fan;
-                            snap.AllReadings.Add(MakeReading("GPU", name, "GPU Fan Speed", "Fan", fan, "%", "NVIDIA NVML"));
+                            snap.GpuFanPercent = Math.Round(fan, 0);
+                            snap.AllReadings.Add(MakeReading("GPU", name, "GPU Fan Speed", "Fan", Math.Round(fan, 0), "%", "NVIDIA NVML"));
                         }
                         if (TryParseDouble(parts[3], out load))
                         {
-                            snap.GpuLoadPercent = load;
-                            snap.AllReadings.Add(MakeReading("GPU", name, "GPU Core Load", "Load", load, "%", "NVIDIA NVML"));
+                            snap.GpuLoadPercent = Math.Round(load, 0);
+                            snap.AllReadings.Add(MakeReading("GPU", name, "GPU Core Load", "Load", Math.Round(load, 0), "%", "NVIDIA NVML"));
                         }
                         if (TryParseDouble(parts[4], out memUsed) && TryParseDouble(parts[5], out memTotal))
                         {
-                            snap.GpuVramUsedMB = memUsed;
-                            snap.GpuVramTotalMB = memTotal;
-                            snap.AllReadings.Add(MakeReading("GPU", name, "VRAM Used", "Memory", memUsed, "MB", "NVIDIA NVML"));
+                            snap.GpuVramUsedMB = Math.Round(memUsed, 0);
+                            snap.GpuVramTotalMB = Math.Round(memTotal, 0);
+                            snap.AllReadings.Add(MakeReading("GPU", name, "VRAM Used", "Memory", Math.Round(memUsed, 0), "MB", "NVIDIA NVML"));
                         }
                         if (parts.Length >= 7 && TryParseDouble(parts[6], out power))
                         {
                             snap.GpuPowerW = Math.Round(power, 1);
                             snap.AllReadings.Add(MakeReading("GPU", name, "GPU Power Draw", "Power", Math.Round(power, 1), "W", "NVIDIA NVML"));
                         }
-                        break; // primary NVIDIA GPU
+                        break;
                     }
                 }
             }
@@ -563,10 +635,7 @@ namespace GamingPCDoctor.Services
                         }
                     }
                 }
-                finally
-                {
-                    try { ADL_Main_Control_Destroy(); } catch { }
-                }
+                finally { try { ADL_Main_Control_Destroy(); } catch { } }
             }
             catch { }
         }
@@ -587,7 +656,7 @@ namespace GamingPCDoctor.Services
                             string name = SystemInfoService.SafeStr(obj["Name"]);
                             string parent = SystemInfoService.SafeStr(obj["Parent"]).ToLowerInvariant();
                             double val = 0;
-                            if (!double.TryParse(SystemInfoService.SafeStr(obj["Value"]), out val) || val <= 0 || val > 130) continue;
+                            if (!double.TryParse(SystemInfoService.SafeStr(obj["Value"]), out val) || val <= 1.5 || val > 130) continue;
 
                             string comp = "Motherboard";
                             if (parent.Contains("gpu")) comp = "GPU";
@@ -627,7 +696,7 @@ namespace GamingPCDoctor.Services
                             {
                                 string zoneName = "ACPI Thermal Zone #" + idx;
                                 snap.AllReadings.Add(MakeReading("Motherboard", snap.MotherboardName, zoneName, "Temperature", c, "°C", "ACPI WMI"));
-                                if (!snap.MotherboardTempC.HasValue) snap.MotherboardTempC = c;
+                                if (!snap.MotherboardTempC.HasValue && c >= 20.0) snap.MotherboardTempC = c;
                                 idx++;
                             }
                         }
@@ -646,10 +715,7 @@ namespace GamingPCDoctor.Services
                 Dictionary<string, string> diskNames = new Dictionary<string, string>();
                 using (ManagementObjectSearcher s = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT DeviceId, FriendlyName FROM MSFT_PhysicalDisk")))
                 {
-                    foreach (ManagementObject obj in s.Get())
-                    {
-                        diskNames[SystemInfoService.SafeStr(obj["DeviceId"])] = SystemInfoService.SafeStr(obj["FriendlyName"]).Trim();
-                    }
+                    foreach (ManagementObject obj in s.Get()) diskNames[SystemInfoService.SafeStr(obj["DeviceId"])] = SystemInfoService.SafeStr(obj["FriendlyName"]).Trim();
                 }
                 using (ManagementObjectSearcher s = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT DeviceId, Temperature FROM MSFT_StorageReliabilityCounter")))
                 {
@@ -660,7 +726,7 @@ namespace GamingPCDoctor.Services
                         {
                             string id = SystemInfoService.SafeStr(obj["DeviceId"]);
                             string dName = diskNames.ContainsKey(id) ? diskNames[id] : ("Disk #" + id);
-                            snap.AllReadings.Add(MakeReading("Storage", dName, "Drive Temperature", "Temperature", temp, "°C", "Windows Storage SMART"));
+                            snap.AllReadings.Add(MakeReading("Storage", dName, "Drive Temperature", "Temperature", temp, "°C", "Storage SMART"));
                             if (!snap.MaxStorageTempC.HasValue || temp > snap.MaxStorageTempC.Value)
                             {
                                 snap.MaxStorageTempC = temp;
@@ -676,33 +742,48 @@ namespace GamingPCDoctor.Services
         private void EvaluateThermalAlerts(HardwareTempSnapshot snap)
         {
             if (snap.GpuTempC.HasValue && snap.GpuTempC.Value >= 85)
-                snap.ThermalAlertsArabic.Add(string.Format("تحذير حرارة كرت الشاشة ({0}°C)! حرارة خطرة قد تسبب كراش الألعاب — افحص المراوح وتهوية الكيس ومعجون الكرت.", snap.GpuTempC.Value));
+                snap.ThermalAlertsArabic.Add(L.T(
+                    string.Format("تحذير حرارة كرت الشاشة ({0}°C)! حرارة خطرة قد تسبب كراش الألعاب — افحص المراوح وتهوية الكيس ومعجون الكرت.", snap.GpuTempC.Value),
+                    string.Format("GPU Overheating ({0}°C)! High risk of game crashes — check GPU fans, airflow & thermal paste.", snap.GpuTempC.Value)));
             else if (snap.GpuTempC.HasValue && snap.GpuTempC.Value >= 78)
-                snap.ThermalAlertsArabic.Add(string.Format("حرارة كرت الشاشة مرتفعة نسبياً ({0}°C) — راقبها تحت الضغط.", snap.GpuTempC.Value));
+                snap.ThermalAlertsArabic.Add(L.T(
+                    string.Format("حرارة كرت الشاشة مرتفعة نسبياً ({0}°C) — راقبها تحت الضغط.", snap.GpuTempC.Value),
+                    string.Format("GPU temperature elevated ({0}°C) — monitor under load.", snap.GpuTempC.Value)));
 
             if (snap.GpuHotspotC.HasValue && snap.GpuHotspotC.Value >= 100)
-                snap.ThermalAlertsArabic.Add(string.Format("حرارة GPU Hotspot عالية جداً ({0}°C)! غالباً المعجون الحراري أو الـ Thermal Pads تحتاج تغيير.", snap.GpuHotspotC.Value));
+                snap.ThermalAlertsArabic.Add(L.T(
+                    string.Format("حرارة GPU Hotspot عالية جداً ({0}°C)! يحتاج تغيير معجون أو Thermal Pads.", snap.GpuHotspotC.Value),
+                    string.Format("GPU Hot Spot critical ({0}°C)! Repaste / thermal pads recommended.", snap.GpuHotspotC.Value)));
 
             if (snap.CpuTempC.HasValue && snap.CpuTempC.Value >= 88)
-                snap.ThermalAlertsArabic.Add(string.Format("تحذير حرارة المعالج ({0}°C)! المعالج يصل للاختناق الحراري — افحص المبرد والمعجون الحراري.", snap.CpuTempC.Value));
+                snap.ThermalAlertsArabic.Add(L.T(
+                    string.Format("تحذير حرارة المعالج ({0}°C)! اختناق حراري — افحص المبرد والمعجون والمضخة.", snap.CpuTempC.Value),
+                    string.Format("CPU Overheating ({0}°C)! Thermal throttling — check cooler, paste & AIO pump.", snap.CpuTempC.Value)));
 
             if (snap.MotherboardTempC.HasValue && snap.MotherboardTempC.Value >= 75)
-                snap.ThermalAlertsArabic.Add(string.Format("حرارة اللوحة الأم مرتفعة ({0}°C) — افحص تدفق الهواء داخل الكيس.", snap.MotherboardTempC.Value));
+                snap.ThermalAlertsArabic.Add(L.T(
+                    string.Format("حرارة اللوحة الأم مرتفعة ({0}°C) — افحص تهوية الكيس.", snap.MotherboardTempC.Value),
+                    string.Format("Motherboard temperature high ({0}°C) — check case airflow.", snap.MotherboardTempC.Value)));
 
             if (snap.VrmTempC.HasValue && snap.VrmTempC.Value >= 90)
-                snap.ThermalAlertsArabic.Add(string.Format("حرارة دوائر الطاقة VRM مرتفعة جداً ({0}°C)! قد تسبب انخفاض فريمات أو ريستارت.", snap.VrmTempC.Value));
+                snap.ThermalAlertsArabic.Add(L.T(
+                    string.Format("حرارة دوائر الطاقة VRM مرتفعة جداً ({0}°C)!", snap.VrmTempC.Value),
+                    string.Format("VRM MOS temperature critical ({0}°C)!", snap.VrmTempC.Value)));
 
             if (snap.RamTempC.HasValue && snap.RamTempC.Value >= 55)
-                snap.ThermalAlertsArabic.Add(string.Format("حرارة الرامات مرتفعة ({0}°C)! قد تسبب أخطاء ذاكرة وكراش مفاجئ للألعاب خاصة عند تفعيل XMP/EXPO.", snap.RamTempC.Value));
+                snap.ThermalAlertsArabic.Add(L.T(
+                    string.Format("حرارة الرامات مرتفعة ({0}°C)! قد تسبب كراش عشوائي مع XMP/EXPO.", snap.RamTempC.Value),
+                    string.Format("RAM DIMM temperature high ({0}°C)! May cause random XMP/EXPO crashes.", snap.RamTempC.Value)));
 
             if (snap.MaxStorageTempC.HasValue && snap.MaxStorageTempC.Value >= 68)
-                snap.ThermalAlertsArabic.Add(string.Format("حرارة قرص التخزين {0} مرتفعة ({1}°C) — ينصح بتركيب مشتت NVMe.", snap.HottestDriveName ?? "", snap.MaxStorageTempC.Value));
-
-            if (snap.RamUsagePercent.HasValue && snap.RamUsagePercent.Value >= 90)
-                snap.ThermalAlertsArabic.Add(string.Format("استهلاك الرام مرتفع جداً ({0}%) — قد تغلق الألعاب بسبب نفاد الذاكرة.", snap.RamUsagePercent.Value));
+                snap.ThermalAlertsArabic.Add(L.T(
+                    string.Format("حرارة القرص {0} مرتفعة ({1}°C) — يفضل مشتت NVMe.", snap.HottestDriveName ?? "", snap.MaxStorageTempC.Value),
+                    string.Format("Storage drive {0} running hot ({1}°C) — NVMe heatsink recommended.", snap.HottestDriveName ?? "", snap.MaxStorageTempC.Value)));
 
             if (snap.ThermalAlertsArabic.Count == 0)
-                snap.ThermalAlertsArabic.Add("درجات الحرارة المقروءة ضمن النطاق الطبيعي والآمن.");
+                snap.ThermalAlertsArabic.Add(L.T(
+                    "درجات الحرارة المقروءة ضمن النطاق الطبيعي والآمن.",
+                    "All detected temperatures are within safe normal operating limits."));
         }
 
         private SensorReading MakeReading(string comp, string hw, string name, string type, double val, string unit, string source)
@@ -722,21 +803,9 @@ namespace GamingPCDoctor.Services
         private static CheckStatus ClassifySensorStatus(string comp, string type, double val)
         {
             if (type != "Temperature") return CheckStatus.Info;
-            if (comp == "RAM")
-            {
-                if (val >= 58) return CheckStatus.Error;
-                if (val >= 48) return CheckStatus.Warning;
-                return CheckStatus.Ok;
-            }
-            if (comp == "Storage")
-            {
-                if (val >= 70) return CheckStatus.Error;
-                if (val >= 58) return CheckStatus.Warning;
-                return CheckStatus.Ok;
-            }
-            if (val >= 85) return CheckStatus.Error;
-            if (val >= 72) return CheckStatus.Warning;
-            return CheckStatus.Ok;
+            if (comp == "RAM") return val >= 58 ? CheckStatus.Error : (val >= 48 ? CheckStatus.Warning : CheckStatus.Ok);
+            if (comp == "Storage") return val >= 70 ? CheckStatus.Error : (val >= 58 ? CheckStatus.Warning : CheckStatus.Ok);
+            return val >= 85 ? CheckStatus.Error : (val >= 72 ? CheckStatus.Warning : CheckStatus.Ok);
         }
 
         private static string MapLhmComponent(string hwType, string sensorName)
@@ -787,15 +856,7 @@ namespace GamingPCDoctor.Services
 
         public void Dispose()
         {
-            try
-            {
-                if (_lhmLoaded && _lhmComputer != null && _lhmComputerType != null)
-                {
-                    MethodInfo closeMethod = _lhmComputerType.GetMethod("Close");
-                    if (closeMethod != null) closeMethod.Invoke(_lhmComputer, null);
-                }
-            }
-            catch { }
+            CloseLhm();
             try { if (_cpuCounter != null) _cpuCounter.Dispose(); } catch { }
         }
     }

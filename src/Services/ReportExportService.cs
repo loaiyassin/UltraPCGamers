@@ -42,8 +42,8 @@ namespace GamingPCDoctor.Services
             sb.AppendLine("<div class='hero'><div class='hero-brand'>");
             if (!string.IsNullOrEmpty(logoUri))
                 sb.AppendFormat("<img src='{0}' alt='ULTRA PC GAMERS'/>", logoUri);
-            sb.AppendFormat("<div><div class='brand-title'>{0}</div><div class='brand-sub'>تقرير الفحص والصيانة الاحترافي لأجهزة الألعاب | {1} | {2}</div></div></div>",
-                BrandAssets.BrandName, BrandAssets.BrandWebsite, BrandAssets.BrandPhone);
+            sb.AppendFormat("<div><div class='brand-title'>{0}</div><div class='brand-sub'>تقرير الفحص والصيانة الاحترافي لأجهزة الألعاب | <a href='{1}' style='color:#76cfea;text-decoration:none'>{1}</a> | {2}</div></div></div>",
+                BrandAssets.BrandName, BrandAssets.BrandWebsiteUrl, BrandAssets.BrandPhone);
             sb.AppendFormat("<div style='text-align:left'><div style='font-size:12px;color:#94a3b8'>تاريخ الفحص: {0}</div><div style='margin-top:6px'>جاهزية الجهاز: <span class='badge'>{1}%</span></div></div></div>",
                 scan.ScanTime.ToString("yyyy-MM-dd HH:mm"), scan.HealthScore);
 

@@ -19,9 +19,15 @@ if (-not (Test-Path $iconFile) -or -not (Test-Path $logoFile)) {
 }
 
 # Create Portable USB directory structure
-foreach ($sub in @('', 'OfflinePackages', 'Reports', 'BiosFiles', 'Drivers')) {
+foreach ($sub in @('', 'Libs', 'OfflinePackages', 'Reports', 'BiosFiles', 'Drivers')) {
     $d = if ($sub -eq '') { $portableDir } else { Join-Path $portableDir $sub }
     if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d | Out-Null }
+}
+
+# Copy bundled LibreHardwareMonitorLib + RAM/Disk sensor DLLs into Portable Libs\
+$srcLibs = Join-Path $assetsDir 'libs'
+if (Test-Path $srcLibs) {
+    Copy-Item (Join-Path $srcLibs '*.dll') -Destination (Join-Path $portableDir 'Libs') -Force
 }
 
 $outExe   = Join-Path $portableDir 'UltraPCGamers_Doctor.exe'

@@ -117,9 +117,11 @@ try {
     Copy-Item (Join-Path $portableDir 'UltraPCGamers_Doctor.exe') -Destination $peAppDir -Force
     Copy-Item (Join-Path $bootDir 'UltraRescue_CLI.bat') -Destination $peAppDir -Force
 
-    # Copy optional LibreHardwareMonitorLib.dll if present next to portable EXE
-    $lhm = Join-Path $portableDir 'LibreHardwareMonitorLib.dll'
-    if (Test-Path $lhm) { Copy-Item $lhm -Destination $peAppDir -Force }
+    # Copy bundled sensor Libs\ (LibreHardwareMonitorLib + RAM/Disk toolkits) into WinPE
+    $peLibsSrc = Join-Path $portableDir 'Libs'
+    if (Test-Path $peLibsSrc) {
+        Copy-Item $peLibsSrc -Destination (Join-Path $peAppDir 'Libs') -Recurse -Force
+    }
 
     # Set Ultra PC Gamers Branded Boot Wallpaper
     $wallSrc = Join-Path $assetsDir 'winpe_wallpaper.jpg'

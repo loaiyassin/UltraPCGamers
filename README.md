@@ -1,6 +1,16 @@
-# ULTRA PC GAMERS — Diagnostic & Boot Rescue Suite (v2.0)
+# ULTRA PC GAMERS — Diagnostic, Benchmark & Boot Rescue Suite (v2.5)
 
-منظومة فحص وصيانة وإنقاذ أجهزة الـ Gaming PC بعلامة **ULTRA PC GAMERS** (`www.ultrapcgamers.com` | `+971 56 510 4010`).
+منظومة فحص واختبار أداء وصيانة وإنقاذ أجهزة الـ Gaming PC بعلامة **ULTRA PC GAMERS** ([https://ultrapcgamers.com/](https://ultrapcgamers.com/) | `+971 56 510 4010`).
+
+### أبرز المميزات (v2.5):
+- **واجهة ثنائية اللغة (عربي / English):** زر تبديل فوري بين العربية (RTL) والإنجليزية (LTR).
+- **شاشة رئيسية ببانر وهوية ULTRA PC GAMERS** + رابط الموقع المباشر + ملخص جاهزية الألعاب.
+- **مراقبة حرارة 5 مكونات مباشرة (Live):** **المعالج (CPU)**، **كرت الشاشة (GPU + Hotspot)**، **اللوحة الأم (VRM/Chipset)**، **الرامات (RAM)**، وأقراص **NVMe/SSD** — مع دمج مكتبات `LibreHardwareMonitorLib` + دعم تثبيت تعريف `PawnIO` الرسمي المعتمد من مايكروسوفت بضغطة زر.
+- **اختبار الأداء والضغط (GPU & CPU Benchmark):**
+  - **GPU 3D Shader Benchmark:** اختبار حقيقي ثلاثي الأبعاد عبر OpenGL Raymarching Shader (`1080p High / 1440p Ultra / 4K Extreme Stress`) مع قياس FPS، المتوسط، `1% Low FPS`، والحرارة والذروة.
+  - **CPU Single & Multi-Core Benchmark:** اختبار النواة الواحدة وجميع الأنوية + **اختبار الضغط المزدوج (CPU + GPU)** لاختبار الباور سبلاي والتبريد.
+- **عارض الأخطاء وكراش الألعاب** + **تثبيت برامج الألعاب الضرورية فقط (Online & Offline USB)** + **التعريفات الأساسية** + **فحص وتحديث الـ BIOS بأمان**.
+- **نسخة محمولة (`UltraPCGamers_Portable\`)** بدون تثبيت + **نسخة الإقلاع من البوت لإنقاذ الشاشة الزرقاء (`UltraPCGamers_BootRescue\`)**.
 
 ---
 
