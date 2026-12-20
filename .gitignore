@@ -1,0 +1,24 @@
+# Raw heavy Adobe PSD/AI/PDF print files (GitHub rejects files > 100 MB; optimized assets are already in assets/)
+Ultra Logo/
+*.psd
+*.ai
+*.DS_Store
+
+# Generated large bootable ISOs & build staging
+*.iso
+*.wim
+UltraPCGamers_BootRescue/*.iso
+
+# Runtime caches, offline downloaded installers, and customer reports
+/OfflinePackages/
+UltraPCGamers_Portable/OfflinePackages/*
+!UltraPCGamers_Portable/OfflinePackages/.gitkeep
+UltraPCGamers_Portable/TempDownloads/
+UltraPCGamers_Portable/Reports/*
+!UltraPCGamers_Portable/Reports/.gitkeep
+UltraPCGamers_Portable/BiosFiles/*
+!UltraPCGamers_Portable/BiosFiles/.gitkeep
+UltraPCGamers_Portable/Drivers/*
+!UltraPCGamers_Portable/Drivers/.gitkeep
+*.part
+*.log

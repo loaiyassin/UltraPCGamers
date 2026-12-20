@@ -1,0 +1,32 @@
+# ULTRA PC GAMERS — Diagnostic & Boot Rescue Suite (v2.0)
+
+منظومة فحص وصيانة وإنقاذ أجهزة الـ Gaming PC بعلامة **ULTRA PC GAMERS** (`www.ultrapcgamers.com` | `+971 56 510 4010`).
+
+---
+
+## النسخ المتوفرة في هذا المجلد
+
+### 1. النسخة المحمولة بدون تثبيت (`UltraPCGamers_Portable\`)
+انسخ مجلد `UltraPCGamers_Portable` بالكامل على فلاشتك (USB) وشغّل `UltraPCGamers_Doctor.exe` مباشرة على أي جهاز عميل (Windows 10/11):
+- **بدون تثبيت** وبأيقونة وهوية **ULTRA PC GAMERS** المدمجة داخل الملف التنفيذي.
+- حفظ تقارير العملاء HTML بشعار **ULTRA PC GAMERS** داخل مجلد `Reports\`.
+- دعم **التثبيت الأوفلاين** لحزم الألعاب (`DirectX`, `Visual C++ 2005–2022`, `.NET`, `OpenAL`, `PhysX`, `Vulkan`, `WebView2`) عبر مجلد `OfflinePackages\`.
+- مراقبة مباشرة لدرجات حرارة **كرت الشاشة (GPU)، اللوحة الأم (Motherboard)، الرامات (RAM)، المعالج (CPU)، وأقراص NVMe/SSD** مع رسم بياني مباشر وتنبيهات السخونة.
+- عارض وتحليل ذكي لأخطاء الويندوز وكراش الألعاب والهاردوير (`GPU TDR`, `WHEA`, `BSOD`, `Device Manager`).
+- فحص التعريفات الأساسية للألعاب فقط + فحص وتحديث الـ **BIOS** بأمان (تحذير Intel 13/14 Gen، فحص BitLocker، أداة تجهيز فلاشة FAT32).
+
+### 2. نسخة الإقلاع من البوت لإنقاذ الأجهزة المتوقفة والشاشة الزرقاء (`UltraPCGamers_BootRescue\`)
+تعمل عندما **لا يفتح جهاز العميل** أو يدخل في **شاشة الموت الزرقاء (BSOD)** أو تلف ملفات الإقلاع:
+- **`1_Build_Bootable_ISO.bat`**: يبني ملف `UltraPCGamers_Rescue_x64.iso` قابل للإقلاع (UEFI + Legacy) مبني على WinPE الرسمي مع دعم كامل للغة العربية و `.NET` وخلفية **ULTRA PC GAMERS**، ويقلع تلقائياً مباشرة على شاشة **إنقاذ البوت والشاشة الزرقاء (Boot & BSOD Rescue)**.
+- **`2_Write_Bootable_To_USB.bat`**: لكتابة نسخة البوت مباشرة على فلاشة USB.
+- **قراءة أخطاء الشاشة الزرقاء أوفلاين**: يقرأ ملفات `Minidump\*.dmp` و `System.evtx` من قرص الويندوز المتوقف ويترجم رموز الـ BSOD (`0x116`, `0x1A`, `0x124`, `0x7B`, `0xEF`, `0x3B`, `0xD1`...) للسبب والحل.
+- **تعطيل التعريفات المسببة للشاشة الزرقاء (`.sys`)** بضغطة زر.
+- **إصلاح الإقلاع والأخطاء بضغطة زر**: `BCDBoot UEFI/BCD`, `DISM RevertPendingActions` (لإلغاء تحديثات ويندوز المسببة للـ BSOD), `Offline SFC`, `CHKDSK /f`, وتفعيل/إلغاء **الوضع الآمن (Safe Mode)**.
+- **`UltraRescue_CLI.bat`**: قائمة إنقاذ نصية احتياطية تعمل حتى من أي فلاشة ويندوز عادية عبر `Shift + F10`.
+
+---
+
+## إعادة التجميع (Build)
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
